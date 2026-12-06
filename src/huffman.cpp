@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <queue>
@@ -13,6 +14,7 @@ namespace
 {
 using Frequencies = std::map<unsigned char, std::uint64_t>;
 using CodeTable = std::array<std::string, 256>;
+constexpr char magic[] = "HZIP\1";
 
 struct Node;
 using NodePtr = std::shared_ptr<Node>;
@@ -101,13 +103,58 @@ void writeNumber(std::ostream &out, std::uint64_t value, int bytes)
 
 void writeHeader(std::ostream &out, const Frequencies &freq)
 {
-  out.write("HZIP\1", 5);
+  out.write(magic, sizeof(magic) - 1);
   writeNumber(out, freq.size(), 2);
   for (const auto &[byte, count] : freq)
   {
     out.put(static_cast<char>(byte));
     writeNumber(out, count, 8);
   }
+}
+
+std::uint64_t readNumber(std::istream &in, int bytes)
+{
+  std::uint64_t value = 0;
+  for (int i = 0; i < bytes; i++)
+  {
+    int byte = in.get();
+    if (byte == std::char_traits<char>::eof())
+      throw std::runtime_error("incomplete hzip archive");
+    value |= static_cast<std::uint64_t>(byte) << (8 * i);
+  }
+  return value;
+}
+
+Frequencies readHeader(std::istream &in)
+{
+  std::string header(sizeof(magic) - 1, '\0');
+  if (!in.read(header.data(), header.size()) || header != magic)
+    throw std::runtime_error("invalid hzip header");
+
+  auto symbols = readNumber(in, 2);
+  if (symbols > 256)
+    throw std::runtime_error("invalid symbol count");
+
+  Frequencies freq;
+  std::uint64_t total = 0;
+  for (std::uint64_t i = 0; i < symbols; i++)
+  {
+    auto byte = static_cast<unsigned char>(readNumber(in, 1));
+    auto count = readNumber(in, 8);
+    if (count == 0 || count > std::numeric_limits<std::uint64_t>::max() - total
+        || !freq.emplace(byte, count).second)
+      throw std::runtime_error("invalid byte frequencies");
+    total += count;
+  }
+  return freq;
+}
+
+void checkEnd(std::istream &in)
+{
+  if (in.peek() != std::char_traits<char>::eof())
+    throw std::runtime_error("extra data at end of archive");
+  if (in.bad() || !in.eof())
+    throw std::runtime_error("could not read archive");
 }
 }
 
@@ -173,4 +220,53 @@ void encode(const std::string &inFile, const std::string &outFile)
     out.put(static_cast<char>(buffer));
   }
   out.close();
+}
+
+void decode(std::istream &in, std::ostream &out)
+{
+  auto freq = readHeader(in);
+  auto tree = buildTree(freq);
+  auto remaining = tree ? tree->freq : 0;
+
+  // A single byte value needs no bits in the payload.
+  if (!tree || !tree->left)
+  {
+    checkEnd(in);
+    while (remaining > 0)
+    {
+      if (!out.put(static_cast<char>(tree->ch)))
+        throw std::runtime_error("could not write output");
+      remaining--;
+    }
+    return;
+  }
+
+  const Node *node = tree.get();
+  while (remaining > 0)
+  {
+    auto byte = readNumber(in, 1);
+    for (int bit = 7; bit >= 0; bit--)
+    {
+      bool right = (byte >> bit) & 1;
+      if (remaining == 0)
+      {
+        if (right)
+          throw std::runtime_error("invalid padding");
+        continue;
+      }
+
+      node = right ? node->right.get() : node->left.get();
+      if (node->left)
+        continue;
+
+      if (freq[node->ch] == 0)
+        throw std::runtime_error("payload does not match byte frequencies");
+      freq[node->ch]--;
+      if (!out.put(static_cast<char>(node->ch)))
+        throw std::runtime_error("could not write output");
+      remaining--;
+      node = tree.get();
+    }
+  }
+  checkEnd(in);
 }
