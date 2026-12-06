@@ -2,13 +2,14 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <filesystem>
-#include <fstream>
+#include <istream>
 #include <limits>
 #include <map>
 #include <memory>
+#include <ostream>
 #include <queue>
 #include <stdexcept>
+#include <string>
 
 namespace
 {
@@ -158,35 +159,24 @@ void checkEnd(std::istream &in)
 }
 }
 
-void encode(const std::string &inFile, const std::string &outFile)
+void encode(std::istream &in, std::ostream &out)
 {
-  std::ifstream file(inFile, std::ios::binary);
-  if (!file)
-    throw std::runtime_error("could not open input file");
-
-  if (std::filesystem::exists(outFile) && std::filesystem::equivalent(inFile, outFile))
-    throw std::runtime_error("input and output are the same file");
-
-  auto freq = getFrequency(file);
+  auto freq = getFrequency(in);
   CodeTable table;
   generateCodes(buildTree(freq), "", table);
 
-  file.clear();
-  file.seekg(0);
-  if (!file)
+  in.clear();
+  in.seekg(0);
+  if (!in)
     throw std::runtime_error("could not rewind input file");
 
-  std::ofstream out(outFile, std::ios::binary);
-  if (!out)
-    throw std::runtime_error("could not open output file");
-  out.exceptions(std::ios::failbit | std::ios::badbit);
   writeHeader(out, freq);
 
   char ch;
   int buffer{};
   int bitCount{};
 
-  while (file.get(ch))
+  while (in.get(ch))
   {
     auto byte = static_cast<unsigned char>(ch);
     auto &remaining = freq[byte];
@@ -206,7 +196,7 @@ void encode(const std::string &inFile, const std::string &outFile)
       }
     }
   }
-  if (file.bad() || !file.eof())
+  if (in.bad() || !in.eof())
     throw std::runtime_error("could not read input file");
   for (const auto &entry : freq)
   {
@@ -219,7 +209,6 @@ void encode(const std::string &inFile, const std::string &outFile)
     buffer = buffer << (8 - bitCount);
     out.put(static_cast<char>(buffer));
   }
-  out.close();
 }
 
 void decode(std::istream &in, std::ostream &out)

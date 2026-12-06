@@ -2,9 +2,8 @@
 #define HUFFMAN_H
 
 #include <iosfwd>
-#include <string>
 
-void encode(const std::string &inFile, const std::string &outFile);
+void encode(std::istream &in, std::ostream &out);
 void decode(std::istream &in, std::ostream &out);
 
 #endif
