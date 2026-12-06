@@ -1,23 +1,18 @@
 #include <iostream>
-#include <map>
+#include <exception>
 #include "huffman.h"
 
 int main()
 {
-  std::string infile = "../test.txt";
-  std::string outfile = "../outputest.txt";
-  auto freq = getFrequency(infile);
-  auto tree = buildTree(freq);
-
-  std::unordered_map<char, std::string> table;
-
-  generateCodes(tree, "", table);
-  for (auto &pair : table)
+  try
   {
-    std::cout << pair.first << ":" << pair.second << std::endl;
+    encode("../test.txt", "../outputest.txt");
   }
-
-  encode(infile, outfile, table);
+  catch (const std::exception &error)
+  {
+    std::cerr << "hzip: " << error.what() << '\n';
+    return 1;
+  }
 
   return 0;
 }
